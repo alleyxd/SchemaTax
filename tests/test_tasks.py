@@ -1,7 +1,8 @@
+import io
 import json
 
 from schematax.analyze import paired_ci
-from schematax.run import load_done
+from schematax.run import load_done, write_results
 from schematax.tasks import _json, _spans, agnews_score, conll_score, gsm8k_score
 
 GSM = {"gold": 18.0}
@@ -60,3 +61,11 @@ def test_load_done_drops_a_half_written_line(tmp_path):
     journal.write_text(json.dumps(row) + "\n" + '{"task": "gsm8k", "co', encoding="utf-8")
     assert load_done(journal) == {("gsm8k", "natural", 1)}
     assert journal.read_text(encoding="utf-8") == json.dumps(row) + "\n"
+
+
+def test_failed_request_does_not_drop_the_batch():
+    chunk = [("agnews", "natural", {"id": i, "gold": "Sports"}, None, None, 8, agnews_score) for i in range(3)]
+    res = [("Sports", 1, 0.1, "stop"), TimeoutError(), ("Sports", 1, 0.1, "stop")]
+    f = io.StringIO()
+    assert write_results(f, chunk, res) == 1
+    assert [json.loads(x)["id"] for x in f.getvalue().splitlines()] == [0, 2]
