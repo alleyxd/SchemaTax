@@ -1,4 +1,7 @@
+import json
+
 from schematax.analyze import paired_ci
+from schematax.run import load_done
 from schematax.tasks import _json, _spans, agnews_score, conll_score, gsm8k_score
 
 GSM = {"gold": 18.0}
@@ -49,3 +52,11 @@ def test_paired_ci():
     b = {i: {"score": float(i % 2)} for i in range(10)}
     mean, lo, hi = paired_ci(a, b)
     assert mean == 0.5 and lo <= mean <= hi
+
+
+def test_load_done_drops_a_half_written_line(tmp_path):
+    journal = tmp_path / "m.jsonl"
+    row = {"task": "gsm8k", "cond": "natural", "id": 1}
+    journal.write_text(json.dumps(row) + "\n" + '{"task": "gsm8k", "co', encoding="utf-8")
+    assert load_done(journal) == {("gsm8k", "natural", 1)}
+    assert journal.read_text(encoding="utf-8") == json.dumps(row) + "\n"
