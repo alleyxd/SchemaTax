@@ -19,7 +19,12 @@ from .tasks import TASKS
 def load_done(path: Path) -> set[tuple]:
     done = set()
     if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
+        data = path.read_bytes()
+        if data and not data.endswith(b"\n"):
+            # a run killed mid-write leaves half a line at the end; drop it so that request is redone
+            data = data[:data.rfind(b"\n") + 1]
+            path.write_bytes(data)
+        for line in data.decode("utf-8").splitlines():
             if line.strip():
                 r = json.loads(line)
                 done.add((r["task"], r["cond"], r["id"]))
