@@ -31,6 +31,22 @@ def load_done(path: Path) -> set[tuple]:
     return done
 
 
+def write_results(f, chunk, res) -> int:
+    """Writes the finished requests of a batch and returns how many failed. Failed ones are not
+    journaled, so the next run asks them again."""
+    failed = 0
+    for (name, cond, doc, _, _, _, score), r in zip(chunk, res):
+        if isinstance(r, BaseException):
+            failed += 1
+            continue
+        text, ntok, secs, finish = r
+        ok, s = score(doc, cond, text)
+        f.write(json.dumps({"task": name, "cond": cond, "id": doc["id"], "ok": ok, "score": s,
+                            "tokens": ntok, "secs": round(secs, 3), "finish": finish,
+                            "text": text}) + "\n")
+    return failed
+
+
 async def ask(client, model, prompt, schema, max_tokens):
     kw = {}
     if schema is not None:
@@ -72,17 +88,17 @@ async def main():
         for start in range(0, len(jobs), args.batch):
             chunk = jobs[start:start + args.batch]
             t0 = time.perf_counter()
-            res = await asyncio.gather(*(ask(client, args.model, j[3], j[4], j[5]) for j in chunk))
+            res = await asyncio.gather(*(ask(client, args.model, j[3], j[4], j[5]) for j in chunk),
+                                       return_exceptions=True)
             busy = time.perf_counter() - t0
-            for (name, cond, doc, _, schema, _, score), (text, ntok, secs, finish) in zip(chunk, res):
-                ok, s = score(doc, cond, text)
-                f.write(json.dumps({"task": name, "cond": cond, "id": doc["id"], "ok": ok, "score": s,
-                                    "tokens": ntok, "secs": round(secs, 3), "finish": finish,
-                                    "text": text}) + "\n")
+            failed = write_results(f, chunk, res)
+            if failed == len(chunk):
+                raise res[0]
             f.flush()
             os.fsync(f.fileno())
             n = len(done) + start + len(chunk)
-            print(f"{args.label}: {n}/{total} ({busy:.1f}s batch)", flush=True)
+            note = f", {failed} failed and left for the next run" if failed else ""
+            print(f"{args.label}: {n}/{total} ({busy:.1f}s batch{note})", flush=True)
             if args.duty < 1:
                 await asyncio.sleep(busy * (1 - args.duty) / args.duty)
     print(f"{args.label}: finished", flush=True)
